@@ -251,66 +251,38 @@ with st.expander("📋 View Full Collection"):
 # --- VIEW FULL COLLECTION ---
 with st.expander("📊 Smart Frequency Analysis", expanded=False):
     try:
-        # Fetch care history from Supabase
-        logs_res = supabase.table("plant_logs").select("*").execute()
-        hist = pd.DataFrame(logs_res.data)
+        # Read pre-computed suggestions from the Postgres view
+        res = supabase.table("plant_frequency_suggestions").select("*").execute()
+        suggestions = pd.DataFrame(res.data)
 
-        if not hist.empty and 'last_watered' in hist.columns:
-            hist['last_watered'] = pd.to_datetime(hist['last_watered']).dt.date
-            suggestions_found = False
-            
-            # Group by plant_id to analyze each individual plant's history
-            for p_id, p_history in hist.groupby('plant_id'):
-                p_dates = p_history['last_watered'].dropna().sort_values()
-                
-                # We need at least 3 waterings to establish a pattern
-                if len(p_dates) >= 3:
-                    avg_gap = int(p_dates.diff().mean().days)
-                    
-                    # Match this log data back to the main plant info
-                    match = df[df['id'] == p_id]
-                    
-                    if not match.empty:
-                        plant_row = match.iloc[0]
-                        current_f = int(plant_row['frequency'])
-                        
-                        # Check if we've already ignored this specific average
-                        d_val = plant_row.get('dismissed_gap', 0)
-                        d_gap = int(d_val) if pd.notnull(d_val) else 0
-                        
-                        if avg_gap != current_f and avg_gap != d_gap:
-                            suggestions_found = True
-                            
-                            # --- UI CARD START ---
-                            with st.container(border=True):
-                                st.subheader(plant_row['name'])
-                                # Displaying Acquisition Date as the "ID" per your screenshot
-                                st.caption(f"ID: {plant_row['acquisition_date']}")
-                                
-                                st.markdown(f"Average: **{avg_gap} days** (Current: {current_f}d)")
-                                
-                                # Buttons row
-                                btn_cols = st.columns([1, 1, 4]) 
-                                
-                                with btn_cols[0]:
-                                    if st.button("✔️", key=f"accept_{p_id}"):
-                                        supabase.table("plants").update({
-                                            "frequency": avg_gap,
-                                            "dismissed_gap": 0
-                                        }).eq("id", int(p_id)).execute()
-                                        st.rerun()
-                                        
-                                with btn_cols[1]:
-                                    if st.button("✖️", key=f"ignore_{p_id}"):
-                                        supabase.table("plants").update({
-                                            "dismissed_gap": avg_gap
-                                        }).eq("id", int(p_id)).execute()
-                                        st.rerun()
-                            # --- UI CARD END ---
-            
-            if not suggestions_found:
-                st.write("Frequencies match your habits!")
+        if not suggestions.empty:
+            for _, row in suggestions.iterrows():
+                p_id = int(row["id"])
+                avg_gap = int(row["avg_gap"])
+                current_f = int(row["current_frequency"])
+
+                with st.container(border=True):
+                    st.subheader(row["name"])
+                    st.caption(f"ID: {row['acquisition_date']}")
+                    st.markdown(f"Average: **{avg_gap} days** (Current: {current_f}d)")
+
+                    btn_cols = st.columns([1, 1, 4])
+
+                    with btn_cols[0]:
+                        if st.button("✔️", key=f"accept_{p_id}"):
+                            supabase.table("plants").update({
+                                "frequency": avg_gap,
+                                "dismissed_gap": 0
+                            }).eq("id", p_id).execute()
+                            st.rerun()
+
+                    with btn_cols[1]:
+                        if st.button("✖️", key=f"ignore_{p_id}"):
+                            supabase.table("plants").update({
+                                "dismissed_gap": avg_gap
+                            }).eq("id", p_id).execute()
+                            st.rerun()
         else:
-            st.info("Log 3+ waterings per plant for insights.")
+            st.write("Frequencies match your habits!")
     except Exception as e:
         st.error(f"Analysis Error: {e}")
